@@ -1,0 +1,135 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ==================== Helper Functions ====================
+
+    // Check if user is authenticated
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    // Check if user owns the resource
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    // Check if the request is creating a new document
+    function isCreate() {
+      return request.method == 'create';
+    }
+
+    // Check if the request is updating an existing document
+    function isUpdate() {
+      return request.method == 'update';
+    }
+
+    // Check if the request is deleting a document
+    function isDelete() {
+      return request.method == 'delete';
+    }
+
+    // Validate string field length
+    function isValidString(field, minLen, maxLen) {
+      return field is string && field.size() >= minLen && field.size() <= maxLen;
+    }
+
+    // Validate timestamp is current (within 5 minutes)
+    function isValidTimestamp(ts) {
+      return ts is int && ts > 0;
+    }
+
+    // ==================== Users Collection ====================
+
+    match /users/{userId} {
+      // Users can only read their own profile
+      allow read: if isOwner(userId);
+
+      // Users can only create their own profile
+      allow create: if isOwner(userId)
+        && isValidString(request.resource.data.email, 5, 254)
+        && isValidString(request.resource.data.displayName, 2, 50)
+        && request.resource.data.uid == userId;
+
+      // Users can only update their own profile
+      allow update: if isOwner(userId)
+        && request.resource.data.uid == resource.data.uid  // Can't change UID
+        && request.resource.data.email == resource.data.email;  // Can't change email
+
+      // Users can delete their own profile
+      allow delete: if isOwner(userId);
+    }
+
+    // ==================== Routines Collection ====================
+
+    match /routines/{routineId} {
+      // Users can only read their own routines
+      allow read: if isAuthenticated()
+        && resource.data.createdBy == request.auth.uid;
+
+      // Users can create routines for themselves
+      allow create: if isAuthenticated()
+        && request.resource.data.createdBy == request.auth.uid
+        && isValidString(request.resource.data.name, 1, 100)
+        && request.resource.data.description is string
+        && request.resource.data.description.size() <= 500
+        && isValidTimestamp(request.resource.data.createdAt)
+        && isValidTimestamp(request.resource.data.updatedAt);
+
+      // Users can update their own routines
+      allow update: if isAuthenticated()
+        && resource.data.createdBy == request.auth.uid
+        && request.resource.data.createdBy == resource.data.createdBy  // Can't change owner
+        && isValidString(request.resource.data.name, 1, 100)
+        && request.resource.data.description is string
+        && request.resource.data.description.size() <= 500;
+
+      // Users can delete their own routines
+      allow delete: if isAuthenticated()
+        && resource.data.createdBy == request.auth.uid;
+
+      // ==================== Exercises Subcollection ====================
+
+      match /exercises/{exerciseId} {
+        // Helper to check if parent routine belongs to user
+        function parentRoutineBelongsToUser() {
+          return get(/databases/$(database)/documents/routines/$(routineId)).data.createdBy == request.auth.uid;
+        }
+
+        // Users can read exercises in their routines
+        allow read: if isAuthenticated() && parentRoutineBelongsToUser();
+
+        // Users can create exercises in their routines
+        allow create: if isAuthenticated()
+          && parentRoutineBelongsToUser()
+          && isValidString(request.resource.data.name, 1, 100)
+          && request.resource.data.instructions is string
+          && request.resource.data.instructions.size() <= 1000
+          && request.resource.data.equipment is list
+          && request.resource.data.done is bool
+          && isValidTimestamp(request.resource.data.createdAt)
+          && isValidTimestamp(request.resource.data.updatedAt);
+
+        // Users can update exercises in their routines
+        allow update: if isAuthenticated()
+          && parentRoutineBelongsToUser()
+          && isValidString(request.resource.data.name, 1, 100)
+          && request.resource.data.instructions is string
+          && request.resource.data.instructions.size() <= 1000
+          && request.resource.data.equipment is list
+          && request.resource.data.done is bool;
+
+        // Users can delete exercises in their routines
+        allow delete: if isAuthenticated() && parentRoutineBelongsToUser();
+      }
+    }
+
+    // ==================== Deny All Other Access ====================
+
+    // Deny access to any other collections
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

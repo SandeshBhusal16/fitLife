@@ -1,0 +1,66 @@
+rules_version = '2';
+
+service firebase.storage {
+  match /b/{bucket}/o {
+
+    // ==================== Helper Functions ====================
+
+    // Check if user is authenticated
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    // Check if user owns the resource path
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    // Validate file size (max 5MB)
+    function isValidSize() {
+      return request.resource.size < 5 * 1024 * 1024;
+    }
+
+    // Validate image content type
+    function isImage() {
+      return request.resource.contentType.matches('image/.*');
+    }
+
+    // ==================== User Profile Images ====================
+
+    match /users/{userId}/profile.{extension} {
+      // Users can read any profile image (for displaying in UI)
+      allow read: if isAuthenticated();
+
+      // Users can only upload their own profile image
+      allow write: if isOwner(userId)
+        && isImage()
+        && isValidSize()
+        && (extension == 'jpg' || extension == 'jpeg' || extension == 'png' || extension == 'webp');
+
+      // Users can delete their own profile image
+      allow delete: if isOwner(userId);
+    }
+
+    // ==================== Exercise Images ====================
+
+    match /exercises/{exerciseId}/{fileName} {
+      // Authenticated users can read exercise images
+      // Note: In production, you might want to verify the user owns the routine
+      allow read: if isAuthenticated();
+
+      // Authenticated users can upload exercise images
+      allow write: if isAuthenticated()
+        && isImage()
+        && isValidSize();
+
+      // Authenticated users can delete exercise images
+      allow delete: if isAuthenticated();
+    }
+
+    // ==================== Deny All Other Access ====================
+
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}
